@@ -1,0 +1,22 @@
+# Secrets and local databases
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+wa-session*
+
+# Markdown rule: never push .md files except README.md
+*.md
+!README.md
+
+# Build artifacts and local tool directories
+target/
+bin/
+dist/
+.venv/
+models/
+ui/node_modules/
+ui/dist/
+ui/dist-electron/
