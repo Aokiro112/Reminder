@@ -229,7 +229,11 @@ async fn run_morning_briefing(
     }
 
     println!("\n--- 3. Meetings & Reminders ---");
-    let meetings = deduplicate_meetings(all_meetings);
+    let cutoff = Utc::now() - Duration::hours(2);
+    let meetings: Vec<MeetingCandidate> = deduplicate_meetings(all_meetings)
+        .into_iter()
+        .filter(|m| m.meeting_at_utc >= cutoff)
+        .collect();
     if meetings.is_empty() {
         println!("No upcoming meetings detected in unread messages or emails.");
     } else {
@@ -430,6 +434,25 @@ async fn ensure_daemon_running(cfg: &AppConfig, http: &reqwest::Client) -> bool 
     if is_daemon_healthy(cfg, http).await {
         return true;
     }
+
+    // Prefer systemd user unit if installed so it does not race for port 8766.
+    if let Ok(status) = Command::new("systemctl")
+        .args(["--user", "start", "aokiro-daemon"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+    {
+        if status.success() {
+            for _ in 0..10 {
+                tokio::time::sleep(StdDuration::from_millis(200)).await;
+                if is_daemon_healthy(cfg, http).await {
+                    return true;
+                }
+            }
+        }
+    }
+
     let daemon_bin = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.join("aokiro-daemon")))

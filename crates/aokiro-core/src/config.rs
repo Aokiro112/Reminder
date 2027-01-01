@@ -73,15 +73,26 @@ impl AppConfig {
 
         let wa_bridge_url = env_or("AOKIRO_WA_BRIDGE_URL", "http://127.0.0.1:8767");
 
+        let smtp_host = env_or("GHOST_SMTP_HOST", "smtp.gmail.com");
+        let smtp_port: u16 = env_or("GHOST_SMTP_PORT", "587")
+            .parse()
+            .context("invalid GHOST_SMTP_PORT")?;
+        let smtp_tls = env_or("GHOST_SMTP_TLS", "starttls").to_lowercase();
         let smtp_username = env_or("GHOST_SMTP_USERNAME", "");
-        let smtp_password = env_or("GHOST_SMTP_PASSWORD", "");
+        let mut smtp_password = env_or("GHOST_SMTP_PASSWORD", "");
+        if smtp_host.to_lowercase().contains("gmail") {
+            smtp_password = smtp_password.split_whitespace().collect();
+        }
 
         let imap_host = env_or("AOKIRO_IMAP_HOST", "imap.gmail.com");
         let imap_port: u16 = env_or("AOKIRO_IMAP_PORT", "993")
             .parse()
             .context("invalid AOKIRO_IMAP_PORT")?;
         let imap_username = env_non_empty("AOKIRO_IMAP_USERNAME").unwrap_or_else(|| smtp_username.clone());
-        let imap_password = env_non_empty("AOKIRO_IMAP_PASSWORD").unwrap_or_else(|| smtp_password.clone());
+        let mut imap_password = env_non_empty("AOKIRO_IMAP_PASSWORD").unwrap_or_else(|| smtp_password.clone());
+        if imap_host.to_lowercase().contains("gmail") {
+            imap_password = imap_password.split_whitespace().collect();
+        }
         let imap_trash_folder = env_or("AOKIRO_IMAP_TRASH_FOLDER", "[Gmail]/Trash");
         let mail_scan_limit: usize = env_or("AOKIRO_MAIL_SCAN_LIMIT", "35")
             .parse()
@@ -97,11 +108,6 @@ impl AppConfig {
             .parse()
             .context("invalid AOKIRO_REMINDER_LEAD_MINS")?;
 
-        let smtp_host = env_or("GHOST_SMTP_HOST", "smtp.gmail.com");
-        let smtp_port: u16 = env_or("GHOST_SMTP_PORT", "587")
-            .parse()
-            .context("invalid GHOST_SMTP_PORT")?;
-        let smtp_tls = env_or("GHOST_SMTP_TLS", "starttls").to_lowercase();
         let email_from = env_non_empty("GHOST_EMAIL_FROM").unwrap_or_else(|| smtp_username.clone());
         let email_to = env_non_empty("GHOST_EMAIL_TO").unwrap_or_else(|| email_from.clone());
 

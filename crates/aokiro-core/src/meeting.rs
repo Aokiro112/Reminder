@@ -177,10 +177,10 @@ fn parse_datetime_hint(
         }
     }
 
-    // 2. Named month date + optional time: e.g. "Jan 2, 2027 4:30 PM" or "2 Jan at 16:00"
+    // 2. Named month date + optional time: e.g. "Jan 2, 2027 4:30 PM", "30th DECEMBER 2026", "2 January 2027 · 3:00 - 8:00pm"
     static MONTH_RE: OnceLock<Regex> = OnceLock::new();
     let month_re = MONTH_RE.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2}))(?:,?\s+(\d{4}))?(?:\s+(?:at|@|on)?\s*(\d{1,2}(?::\d{2})?)\s*([ap]m)?)?").unwrap()
+        Regex::new(r"(?i)\b(?:(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?\b)(?:,?\s*(\d{4})\b)?(?:\s*(?:at|@|on|\u{00b7}|,|-)?\s*(\d{1,2}(?::\d{2})?)\s*([ap]m)?(?:\s*(?:-|\u{2013}|to)\s*\d{1,2}(?::\d{2})?\s*([ap]m))?)?").unwrap()
     });
     if let Some(cap) = month_re.captures(text) {
         let (day_s, mon_s) = if cap.get(1).is_some() {
@@ -189,16 +189,33 @@ fn parse_datetime_hint(
             (&cap[4], &cap[3])
         };
         if let (Ok(day), Some(month)) = (day_s.parse::<u32>(), parse_month_abbrev(mon_s)) {
-            let year = cap
-                .get(5)
-                .and_then(|y| y.as_str().parse::<i32>().ok())
-                .unwrap_or_else(|| ref_local.format("%Y").to_string().parse().unwrap_or(2027));
-            if let Some(date) = NaiveDate::from_ymd_opt(year, month, day) {
-                let time = cap
-                    .get(6)
-                    .and_then(|t| parse_clock_str(t.as_str(), cap.get(7).map(|m| m.as_str())))
-                    .unwrap_or_else(|| NaiveTime::from_hms_opt(10, 0, 0).unwrap());
-                return resolve_local_dt(date, time, tz);
+            let explicit_year = cap.get(5).and_then(|y| y.as_str().parse::<i32>().ok());
+            let mut year = explicit_year.unwrap_or_else(|| {
+                ref_local
+                    .format("%Y")
+                    .to_string()
+                    .parse()
+                    .unwrap_or(2027)
+            });
+            let ampm = cap.get(7).or_else(|| cap.get(8)).map(|m| m.as_str());
+            let time = cap
+                .get(6)
+                .and_then(|t| parse_clock_str(t.as_str(), ampm))
+                .or_else(|| extract_standalone_clock(text))
+                .unwrap_or_else(|| NaiveTime::from_hms_opt(10, 0, 0).unwrap());
+
+            if let Some(mut dt) = NaiveDate::from_ymd_opt(year, month, day)
+                .and_then(|d| resolve_local_dt(d, time, tz))
+            {
+                if explicit_year.is_none() && dt < ref_local - Duration::days(30) {
+                    year += 1;
+                    if let Some(next_dt) = NaiveDate::from_ymd_opt(year, month, day)
+                        .and_then(|d| resolve_local_dt(d, time, tz))
+                    {
+                        dt = next_dt;
+                    }
+                }
+                return Some(dt);
             }
         }
     }
@@ -213,34 +230,37 @@ fn parse_datetime_hint(
         None
     };
 
-    static TIME_RE: OnceLock<Regex> = OnceLock::new();
-    let time_re = TIME_RE.get_or_init(|| {
-        Regex::new(r"(?i)\b(\d{1,2}:\d{2})\s*([ap]m)?\b|\b(\d{1,2})\s*([ap]m)\b").unwrap()
-    });
-    if let Some(cap) = time_re.captures(text) {
-        let (raw_t, ampm) = if let Some(t) = cap.get(1) {
-            (t.as_str(), cap.get(2).map(|m| m.as_str()))
-        } else {
-            (cap.get(3).unwrap().as_str(), cap.get(4).map(|m| m.as_str()))
-        };
-        if let Some(time) = parse_clock_str(raw_t, ampm) {
-            let base_date = ref_local.date_naive();
-            let date = match day_offset {
-                Some(offset) => base_date + Duration::days(offset),
-                None => {
-                    if let Some(today_dt) = resolve_local_dt(base_date, time, tz) {
-                        if today_dt >= ref_local - Duration::minutes(15) {
-                            return Some(today_dt);
-                        }
+    if let Some(time) = extract_standalone_clock(text) {
+        let base_date = ref_local.date_naive();
+        let date = match day_offset {
+            Some(offset) => base_date + Duration::days(offset),
+            None => {
+                if let Some(today_dt) = resolve_local_dt(base_date, time, tz) {
+                    if today_dt >= ref_local - Duration::minutes(15) {
+                        return Some(today_dt);
                     }
-                    base_date + Duration::days(1)
                 }
-            };
-            return resolve_local_dt(date, time, tz);
-        }
+                base_date + Duration::days(1)
+            }
+        };
+        return resolve_local_dt(date, time, tz);
     }
 
     None
+}
+
+fn extract_standalone_clock(text: &str) -> Option<NaiveTime> {
+    static TIME_RE: OnceLock<Regex> = OnceLock::new();
+    let time_re = TIME_RE.get_or_init(|| {
+        Regex::new(r"(?i)\b(\d{1,2}:\d{2})\s*([ap]m)?(?:\s*(?:-|\u{2013}|to)\s*\d{1,2}(?::\d{2})?\s*([ap]m))?\b|\b(\d{1,2})\s*([ap]m)\b").unwrap()
+    });
+    let cap = time_re.captures(text)?;
+    if let Some(t) = cap.get(1) {
+        let ampm = cap.get(2).or_else(|| cap.get(3)).map(|m| m.as_str());
+        parse_clock_str(t.as_str(), ampm)
+    } else {
+        parse_clock_str(cap.get(4)?.as_str(), cap.get(5).map(|m| m.as_str()))
+    }
 }
 
 fn parse_clock_str(raw: &str, ampm: Option<&str>) -> Option<NaiveTime> {
@@ -387,5 +407,47 @@ mod tests {
         );
         let local = events[0].meeting_at_utc.with_timezone(&tz);
         assert_eq!(local.format("%Y-%m-%d %H:%M").to_string(), "2027-01-05 11:30");
+    }
+
+    #[test]
+    fn handles_ordinals_year_rollover_and_time_ranges() {
+        let tz: Tz = "Asia/Kolkata".parse().unwrap();
+        let ref_dec = Utc.with_ymd_and_hms(2026, 12, 31, 12, 0, 0).unwrap();
+
+        let rollover = extract_meetings_from_text(
+            "whatsapp:GDG",
+            "GDG",
+            "Create a scheduled Google Meet link for January 2 at 3 PM",
+            ref_dec,
+            tz,
+        );
+        assert_eq!(
+            rollover[0].meeting_at_utc.with_timezone(&tz).format("%Y-%m-%d %H:%M").to_string(),
+            "2027-01-02 15:00"
+        );
+
+        let ordinal = extract_meetings_from_text(
+            "whatsapp:Project",
+            "Project",
+            "MONTHLY MEETING 30th DECEMBER 2026 9:00 PM https://meet.google.com/jtc-dfxf-htc",
+            ref_dec,
+            tz,
+        );
+        assert_eq!(
+            ordinal[0].meeting_at_utc.with_timezone(&tz).format("%Y-%m-%d %H:%M").to_string(),
+            "2026-12-30 21:00"
+        );
+
+        let range = extract_meetings_from_text(
+            "whatsapp:GDG",
+            "GDG",
+            "Meeting Saturday, 2 January 2027 \u{00b7} 3:00 \u{2013} 8:00pm https://meet.google.com/zvi-pjsx-hdi",
+            ref_dec,
+            tz,
+        );
+        assert_eq!(
+            range[0].meeting_at_utc.with_timezone(&tz).format("%Y-%m-%d %H:%M").to_string(),
+            "2027-01-02 15:00"
+        );
     }
 }

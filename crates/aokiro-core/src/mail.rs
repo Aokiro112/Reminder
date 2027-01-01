@@ -6,9 +6,10 @@ use async_imap::Session;
 use chrono::{DateTime, Utc};
 use futures::TryStreamExt;
 use mail_parser::{MessageParser, MimeHeaders};
+use regex::Regex;
 use rustls::pki_types::ServerName;
 use rustls::{ClientConfig, RootCertStore};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::net::TcpStream;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::TlsConnector;
@@ -42,6 +43,24 @@ pub fn classify_spam(
     if extract_meeting_url(&combined).is_some()
         || combined.contains("calendar invite")
         || combined.contains("invitation:")
+    {
+        return None;
+    }
+
+    const PROTECTED_ACCOUNT_HINTS: &[&str] = &[
+        "accounts.google.com",
+        "security alert",
+        "sign-in",
+        "verification code",
+        "one-time password",
+        "otp",
+        "shared some google account data",
+        "transaction debit",
+        "account has been credited",
+    ];
+    if PROTECTED_ACCOUNT_HINTS
+        .iter()
+        .any(|h| from_lower.contains(h) || combined.contains(h))
     {
         return None;
     }
@@ -147,7 +166,7 @@ pub async fn scan_inbox(cfg: &AppConfig) -> Result<InboxScanResult> {
 
     let fetches: Vec<_> = {
         let stream = session
-            .uid_fetch(&uid_set, "(UID FLAGS RFC822)")
+            .uid_fetch(&uid_set, "(UID FLAGS BODY.PEEK[])")
             .await
             .context("IMAP UID FETCH failed")?;
         stream.try_collect().await.context("IMAP fetch stream error")?
@@ -176,11 +195,7 @@ pub async fn scan_inbox(cfg: &AppConfig) -> Result<InboxScanResult> {
             .and_then(|d| DateTime::from_timestamp(d.to_timestamp(), 0))
             .unwrap_or(now_utc);
 
-        let body_text = parsed
-            .text_bodies()
-            .filter_map(|part| part.text_contents().map(|s| s.to_string()))
-            .collect::<Vec<_>>()
-            .join("\n");
+        let body_text = extract_readable_body(&parsed);
         let preview = collapse_preview(&body_text);
         let has_unsubscribe = parsed.header_raw("List-Unsubscribe").is_some();
 
@@ -316,6 +331,39 @@ fn format_sender(parsed: &mail_parser::Message<'_>) -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
+fn extract_readable_body(parsed: &mail_parser::Message<'_>) -> String {
+    if let Some(plain) = parsed.body_text(0) {
+        let trimmed = plain.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    if let Some(html) = parsed.body_html(0) {
+        return strip_html(&html);
+    }
+    String::new()
+}
+
+fn strip_html(html: &str) -> String {
+    static STYLE_RE: OnceLock<Regex> = OnceLock::new();
+    static SCRIPT_RE: OnceLock<Regex> = OnceLock::new();
+    static TAG_RE: OnceLock<Regex> = OnceLock::new();
+
+    let style_re = STYLE_RE.get_or_init(|| Regex::new(r"(?is)<style[^>]*>.*?</style>").unwrap());
+    let script_re = SCRIPT_RE.get_or_init(|| Regex::new(r"(?is)<script[^>]*>.*?</script>").unwrap());
+    let tag_re = TAG_RE.get_or_init(|| Regex::new(r"(?s)<[^>]+>").unwrap());
+
+    let no_style = style_re.replace_all(html, " ");
+    let no_script = script_re.replace_all(&no_style, " ");
+    let no_tags = tag_re.replace_all(&no_script, " ");
+    no_tags
+        .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+}
+
 fn collapse_preview(text: &str) -> String {
     let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
     if collapsed.chars().count() > 140 {
@@ -331,7 +379,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flags_promotional_mail_but_protects_vips_and_meetings() {
+    fn flags_promotional_mail_but_protects_vips_meetings_and_security_alerts() {
         let spam = classify_spam(
             1,
             "deals@shoppromo.example",
@@ -361,5 +409,18 @@ mod tests {
             &[],
         );
         assert!(meeting_mail.is_none());
+
+        let google_security = classify_spam(
+            4,
+            "Google <noreply-accounts@google.com>",
+            "You shared some Google Account data with Twitch",
+            "Manage preferences",
+            true,
+            &[],
+        );
+        assert!(google_security.is_none());
+
+        let stripped = strip_html("<!doctype html><html><head><style>body{color:red}</style></head><body><p>Hello &amp; Welcome!</p></body></html>");
+        assert_eq!(collapse_preview(&stripped), "Hello & Welcome!");
     }
 }

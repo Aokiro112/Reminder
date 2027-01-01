@@ -316,7 +316,13 @@ func (a *bridgeApp) resolveChatName(ctx context.Context, jid types.JID, pushName
 			return info.Name
 		}
 	} else {
-		if contact, err := a.client.Store.Contacts.GetContact(ctx, jid); err == nil && contact.Found {
+		lookupJID := jid
+		if jid.Server == types.HiddenUserServer {
+			if pn, err := a.client.Store.LIDs.GetPNForLID(ctx, jid); err == nil && !pn.IsEmpty() {
+				lookupJID = pn
+			}
+		}
+		if contact, err := a.client.Store.Contacts.GetContact(ctx, lookupJID); err == nil && contact.Found {
 			if contact.FullName != "" {
 				return contact.FullName
 			}
@@ -327,6 +333,9 @@ func (a *bridgeApp) resolveChatName(ctx context.Context, jid types.JID, pushName
 		if pushName != "" {
 			return pushName
 		}
+		if lookupJID.User != "" {
+			return lookupJID.User
+		}
 	}
 	return jid.User
 }
@@ -335,7 +344,13 @@ func (a *bridgeApp) resolveSenderName(ctx context.Context, jid types.JID, pushNa
 	if fromMe {
 		return "Me"
 	}
-	if contact, err := a.client.Store.Contacts.GetContact(ctx, jid); err == nil && contact.Found {
+	lookupJID := jid
+	if jid.Server == types.HiddenUserServer {
+		if pn, err := a.client.Store.LIDs.GetPNForLID(ctx, jid); err == nil && !pn.IsEmpty() {
+			lookupJID = pn
+		}
+	}
+	if contact, err := a.client.Store.Contacts.GetContact(ctx, lookupJID); err == nil && contact.Found {
 		if contact.FullName != "" {
 			return contact.FullName
 		}
@@ -345,6 +360,9 @@ func (a *bridgeApp) resolveSenderName(ctx context.Context, jid types.JID, pushNa
 	}
 	if pushName != "" {
 		return pushName
+	}
+	if lookupJID.User != "" {
+		return lookupJID.User
 	}
 	return jid.User
 }
