@@ -24,8 +24,18 @@ When you turn on your laptop in the morning and run `aokiro-update`, it walks th
 Currently building step by step:
 
 - [x] Workspace scaffold and `.gitignore` rules
-- [ ] Localhost SQLite reminder daemon and SMTP email alerts
+- [x] Localhost SQLite reminder daemon and SMTP email alerts
 - [ ] IMAP inbox scan, spam-to-trash cleanup, and meeting detection
 - [ ] `aokiro-update` interactive morning workflow
 - [ ] Go `whatsmeow` WhatsApp bridge (DMs and silent groups)
 - [ ] One-command installer (`install.sh`) and release workflow
+
+## Localhost Daemon API (`aokiro-daemon`)
+
+`aokiro-daemon` listens on `127.0.0.1:8766` by default (`GHOST_HOST` / `GHOST_PORT`) and polls SQLite (`GHOST_DATABASE_URL`) every `GHOST_SCHEDULER_POLL_MS` milliseconds:
+
+- `GET /health` returns daemon status, pending reminder count, and SMTP readiness
+- `GET /reminders?all=true` lists pending or all reminders
+- `POST /reminders` schedules a reminder with deduplication by `(title, meeting_at_utc)`
+- `DELETE /reminders/{id}` cancels a pending reminder by ID or prefix
+- `POST /reminders/test-email` verifies SMTP delivery immediately
