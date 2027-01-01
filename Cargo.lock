@@ -108,6 +108,7 @@ dependencies = [
  "anyhow",
  "aokiro-core",
  "chrono",
+ "chrono-tz",
  "clap",
  "reqwest",
  "serde",
