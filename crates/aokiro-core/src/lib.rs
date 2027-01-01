@@ -2,6 +2,8 @@
 
 pub mod config;
 pub mod db;
+pub mod mail;
+pub mod meeting;
 pub mod models;
 
 /// Returns the workspace crate version.

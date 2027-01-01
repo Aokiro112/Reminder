@@ -25,7 +25,7 @@ Currently building step by step:
 
 - [x] Workspace scaffold and `.gitignore` rules
 - [x] Localhost SQLite reminder daemon and SMTP email alerts
-- [ ] IMAP inbox scan, spam-to-trash cleanup, and meeting detection
+- [x] IMAP inbox scan, spam-to-trash cleanup, and meeting detection
 - [ ] `aokiro-update` interactive morning workflow
 - [ ] Go `whatsmeow` WhatsApp bridge (DMs and silent groups)
 - [ ] One-command installer (`install.sh`) and release workflow
