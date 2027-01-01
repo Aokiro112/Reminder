@@ -27,7 +27,7 @@ Currently building step by step:
 - [x] Localhost SQLite reminder daemon and SMTP email alerts
 - [x] IMAP inbox scan, spam-to-trash cleanup, and meeting detection
 - [x] `aokiro-update` interactive morning workflow
-- [ ] Go `whatsmeow` WhatsApp bridge (DMs and silent groups)
+- [x] Go `whatsmeow` WhatsApp bridge (DMs and silent groups)
 - [ ] One-command installer (`install.sh`) and release workflow
 
 ## Localhost Daemon API (`aokiro-daemon`)
